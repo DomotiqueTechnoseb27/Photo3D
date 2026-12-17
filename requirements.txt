@@ -1,0 +1,19 @@
+# Photo3D — dépendances (installées automatiquement par install.command)
+torch>=2.3
+transformers>=4.40,<5
+huggingface_hub>=0.23
+einops
+omegaconf
+imageio
+rembg>=2.0.50
+onnxruntime
+Pillow
+numpy
+scipy
+scikit-image
+networkx
+trimesh>=4.4
+manifold3d>=3.0
+gradio>=6.30,<7
+pywebview>=5.0
+fal-client
