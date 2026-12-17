@@ -1,0 +1,18 @@
+#!/bin/bash
+# Lance Photo3D. Si l'installation vient de GitHub, récupère d'abord la dernière version.
+APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$APP_DIR" || exit 1
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export GRADIO_ANALYTICS_ENABLED=False
+export PYTORCH_ENABLE_MPS_FALLBACK=1
+if [ -d .git ]; then
+  OLD_REQ=$(shasum requirements.txt 2>/dev/null)
+  echo "[$(date '+%F %T')] Recherche de mise à jour…"
+  GIT_TERMINAL_PROMPT=0 git pull --ff-only -q 2>&1 || echo "Pas de mise à jour (hors ligne ?)"
+  NEW_REQ=$(shasum requirements.txt 2>/dev/null)
+  if [ "$OLD_REQ" != "$NEW_REQ" ] && command -v uv >/dev/null 2>&1; then
+    echo "Nouvelles dépendances, installation…"
+    uv pip install --python .venv/bin/python -r requirements.txt -q
+  fi
+fi
+exec "$APP_DIR/.venv/bin/python" -m photo3d
