@@ -17,6 +17,7 @@ echo "Dossier d'installation : $APP_DIR"
 echo
 
 set -e
+[ -d .git ] && git config core.fileMode false
 export PATH="$HOME/.local/bin:$PATH"
 if ! command -v uv >/dev/null 2>&1; then
   echo "→ Installation de uv (gestionnaire Python léger)…"
