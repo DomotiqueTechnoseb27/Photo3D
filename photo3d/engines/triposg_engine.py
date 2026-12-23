@@ -85,7 +85,7 @@ def _sanity_check(mesh):
     ext = np.asarray(mesh.extents, dtype=float)
     lo, hi = mesh.bounds
     touches = int((np.abs(lo) > 0.98).sum() + (np.abs(hi) > 0.98).sum())  # bords de la grille
-    if ext.min() <= 0 or ext.max() / ext.min() > 12 or touches >= 4:
+    if ext.min() <= 0 or ext.max() / ext.min() > 6 or touches >= 4:
         raise RuntimeError(
             "TripoSG a produit une forme incohérente (calcul faussé sur le GPU). "
             "Réessaie, ou utilise TripoSR en attendant.")
