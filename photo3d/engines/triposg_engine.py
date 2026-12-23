@@ -30,7 +30,9 @@ def _load(log=print):
     local = snapshot_download(REPO)
     _device = "mps" if torch.backends.mps.is_available() else "cpu"
     dtype = torch.float16 if _device == "mps" else torch.float32
-    _pipe = TripoSGPipeline.from_pretrained(local).to(_device, dtype)
+    _pipe = TripoSGPipeline.from_pretrained(local, torch_dtype=dtype).to(_device)
+    # décodage par petits lots : ~6 000 points à la fois tiennent dans 16 Go de mémoire unifiée
+    _pipe.decode_chunks = 6000 if _device == "mps" else 20000
     log(f"TripoSG prêt (calcul sur {'GPU Apple' if _device == 'mps' else 'CPU'}).")
 
 
@@ -68,3 +70,16 @@ def generate(rgba, steps: int = 50, guidance: float = 7.0, detail: int = 9, seed
     m = out.meshes[0]
     log(f"Forme extraite : {len(m.faces):,} triangles.".replace(",", " "))
     return trimesh.Trimesh(m.vertices, m.faces, process=True)
+
+
+def unload():
+    """Libère la mémoire occupée par TripoSG (avant d'utiliser un autre moteur)."""
+    global _pipe
+    if _pipe is None:
+        return
+    _pipe = None
+    import gc
+    import torch
+    gc.collect()
+    if torch.backends.mps.is_available():
+        torch.mps.empty_cache()

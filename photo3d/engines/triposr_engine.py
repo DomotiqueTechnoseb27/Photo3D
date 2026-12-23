@@ -87,3 +87,16 @@ def generate(rgba, resolution: int = 320, foreground_ratio: float = 0.85, log=pr
     mesh = meshes[0]
     trimesh.repair.fix_normals(mesh)
     return mesh
+
+
+def unload():
+    """Libère la mémoire occupée par TripoSR (avant d'utiliser un autre moteur)."""
+    global _model
+    if _model is None:
+        return
+    _model = None
+    import gc
+    import torch
+    gc.collect()
+    if torch.backends.mps.is_available():
+        torch.mps.empty_cache()
