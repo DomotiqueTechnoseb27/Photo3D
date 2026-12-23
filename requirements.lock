@@ -214,24 +214,35 @@ pymatting==1.1.16
 pyobjc-core==13.1
     # via
     #   pyobjc-framework-cocoa
+    #   pyobjc-framework-coreml
     #   pyobjc-framework-quartz
     #   pyobjc-framework-security
     #   pyobjc-framework-uniformtypeidentifiers
+    #   pyobjc-framework-vision
     #   pyobjc-framework-webkit
     #   pywebview
 pyobjc-framework-cocoa==13.1
     # via
+    #   pyobjc-framework-coreml
     #   pyobjc-framework-quartz
     #   pyobjc-framework-security
     #   pyobjc-framework-uniformtypeidentifiers
+    #   pyobjc-framework-vision
     #   pyobjc-framework-webkit
     #   pywebview
+pyobjc-framework-coreml==13.1
+    # via pyobjc-framework-vision
 pyobjc-framework-quartz==13.1
-    # via pywebview
+    # via
+    #   -r requirements.txt
+    #   pyobjc-framework-vision
+    #   pywebview
 pyobjc-framework-security==13.1
     # via pywebview
 pyobjc-framework-uniformtypeidentifiers==13.1
     # via pywebview
+pyobjc-framework-vision==13.1
+    # via -r requirements.txt
 pyobjc-framework-webkit==13.1
     # via pywebview
 python-dateutil==4.0.0
