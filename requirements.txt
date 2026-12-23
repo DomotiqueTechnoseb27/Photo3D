@@ -13,7 +13,12 @@ scipy
 scikit-image
 networkx
 trimesh>=4.4
+fast-simplification
 manifold3d>=3.0
 gradio==6.17.3            # dernière version compatible huggingface_hub < 1
 pywebview>=5.0
 fal-client
+# TripoSG (moteur haute qualité)
+diffusers>=0.32
+jaxtyping
+typeguard

@@ -2,8 +2,10 @@
 
 De la photo à la figurine imprimable en plusieurs couleurs, sur Mac Apple Silicon.
 
-1. **Modèle 3D** : une photo → un modèle 3D (TripoSR en local et gratuit, TRELLIS.2 en option,
-   Hi3D en option payante), ou import d'un STL / OBJ / GLB / PLY / 3MF existant.
+1. **Modèle 3D** : la photo est détourée automatiquement (IS-Net, aperçu à l'écran, ou ton propre
+   PNG transparent), puis transformée en 3D : TripoSG en local (forme très détaillée, recommandé
+   pour imprimer), TripoSR en local (rapide, avec couleurs), TRELLIS.2 ou Hi3D en option.
+   Curseur de lissage pour effacer l'effet « escalier ». Import d'un STL / OBJ / GLB / PLY / 3MF possible.
 2. **Découpe en pièces** : l'application coupe le modèle là où c'est naturel (cou, bras, socle…)
    ou par zones de couleur. Tu choisis le nombre de pièces, tu peux en fusionner et changer les couleurs.
 3. **Impression** : pièces solides et étanches, tétons d'assemblage avec jeu réglable,
@@ -42,6 +44,8 @@ environ 15 Go d'espace disque et un compte Hugging Face gratuit.
 
 - Code Photo3D : usage personnel de Sébastien (Domotique Technoseb27).
 - TripoSR (Stability AI & Tripo AI) : MIT, inclus dans `photo3d/vendor/tsr`.
+- TripoSG (VAST-AI) : MIT, inclus dans `photo3d/vendor/triposg` (adaptation Apple Silicon de rbourgeat).
+- IS-Net (détourage, via rembg) : Apache 2.0.
 - TRELLIS.2 (Microsoft) : MIT ; portage Mac « trellis-mac » : MIT. Ses dépendances DINOv3 (licence Meta)
   et RMBG-2.0 (CC BY-NC, non commercial) ont leurs propres conditions.
 - Hunyuan3D et Hunyuan3D-Part (Tencent) ne sont **pas** utilisés : leur licence exclut l'Union européenne.
