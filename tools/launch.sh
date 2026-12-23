@@ -8,7 +8,17 @@ export PYTORCH_ENABLE_MPS_FALLBACK=1
 if [ -d .git ]; then
   OLD_REQ=$(shasum requirements.lock 2>/dev/null)
   echo "[$(date '+%F %T')] Recherche de mise à jour…"
-  GIT_TERMINAL_PROMPT=0 git pull --ff-only -q 2>&1 || echo "Pas de mise à jour (hors ligne ?)"
+  # les droits d'exécution ajoutés à l'installation ne doivent pas bloquer les mises à jour
+  git config core.fileMode false
+  if ! GIT_TERMINAL_PROMPT=0 git pull --ff-only -q 2>&1; then
+    # dossier d'application géré par Photo3D : on se réaligne sur la version publiée
+    # (les projets de l'utilisateur sont dans ~/Documents/Photo3D, jamais touchés)
+    if GIT_TERMINAL_PROMPT=0 git fetch -q origin 2>&1; then
+      git reset -q --hard origin/main && echo "Mise à jour forcée sur la version publiée."
+    else
+      echo "Pas de mise à jour (hors ligne ?)"
+    fi
+  fi
   NEW_REQ=$(shasum requirements.lock 2>/dev/null)
   if [ "$OLD_REQ" != "$NEW_REQ" ] && command -v uv >/dev/null 2>&1; then
     echo "Nouvelles dépendances, installation…"
