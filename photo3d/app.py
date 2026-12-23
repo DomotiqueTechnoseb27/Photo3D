@@ -131,7 +131,15 @@ def _prepare_model(log, raw_mesh, state, height, smooth_level, src_name, yup: bo
     return glb
 
 
-def do_cutout(image, state):
+CUT_APPLE = "macOS (recommandé)"
+CUT_ISNET = "IS-Net"
+
+
+def _cut_method(label):
+    return "isnet" if label == CUT_ISNET else "auto"
+
+
+def do_cutout(image, cut_label, fill, state):
     """Détourage dès que la photo est déposée : on voit le résultat avant de lancer la 3D."""
     state = dict(state or {})
     if not image:
@@ -144,7 +152,7 @@ def do_cutout(image, state):
         photo = pdir / ("photo" + Path(image).suffix.lower())
         shutil.copy(image, photo)
         out = pdir / "photo_detouree.png"
-        cutout.cutout(str(photo), str(out), log=log)
+        cutout.cutout(str(photo), str(out), method=_cut_method(cut_label), fill=bool(fill), log=log)
         state.update(dir=pdir, cutout=str(out), cutout_src=image)
         log("Détourage prêt. Vérifie-le : s'il manque un morceau ou s'il reste du fond, "
             "dépose ta propre image PNG à fond transparent à la place de la photo.")
@@ -154,7 +162,7 @@ def do_cutout(image, state):
         yield txt, res, state
 
 
-def do_generate(image, engine, resolution, smooth_level, height, state):
+def do_generate(image, engine, resolution, smooth_level, height, cut_label, fill, state):
     state = dict(state or {})
     if not image:
         yield "Ajoute d'abord une photo.", None, state
@@ -167,7 +175,7 @@ def do_generate(image, engine, resolution, smooth_level, height, state):
             photo = pdir / ("photo" + Path(image).suffix.lower())
             shutil.copy(image, photo)
             out = pdir / "photo_detouree.png"
-            cutout.cutout(str(photo), str(out), log=log)
+            cutout.cutout(str(photo), str(out), method=_cut_method(cut_label), fill=bool(fill), log=log)
             state.update(dir=pdir, cutout=str(out), cutout_src=image)
         pdir = state["dir"]
         rgba = Image.open(state["cutout"]).convert("RGBA")
@@ -453,6 +461,10 @@ def build_ui():
                         detoured = gr.Image(type="filepath", label="Détourée",
                                             height=260, interactive=False, image_mode=None, format="png",
                                             elem_classes="damier")
+                    with gr.Row():
+                        cut_m = gr.Radio([CUT_APPLE, CUT_ISNET], value=CUT_APPLE, label="Détourage", scale=2)
+                        fill_cb = gr.Checkbox(True, label="Boucher les trous", scale=1)
+                    btn_recut = gr.Button("Refaire le détourage", size="sm")
                     gr.Markdown("Sujet entier, bien éclairé. Vérifie le détourage ; si besoin, dépose "
                                 "directement un PNG à fond transparent.")
                     engine = gr.Radio(engine_choices(), value=ENGINE_TRIPOSG, label="Moteur")
@@ -526,9 +538,11 @@ def build_ui():
             msg_set = gr.Markdown()
 
         # événements
-        photo.upload(do_cutout, [photo, state], [log1, detoured, state])
-        photo.clear(do_cutout, [photo, state], [log1, detoured, state])
-        btn_gen.click(do_generate, [photo, engine, reso, smooth_lvl, height, state], [log1, view1, state])
+        photo.upload(do_cutout, [photo, cut_m, fill_cb, state], [log1, detoured, state])
+        photo.clear(do_cutout, [photo, cut_m, fill_cb, state], [log1, detoured, state])
+        btn_recut.click(do_cutout, [photo, cut_m, fill_cb, state], [log1, detoured, state])
+        btn_gen.click(do_generate, [photo, engine, reso, smooth_lvl, height, cut_m, fill_cb, state],
+                      [log1, view1, state])
         btn_imp.click(do_import, [f_in, height, smooth_lvl, state], [log1, view1, state])
         rx.click(lambda s, h, l: do_rotate("x", s, h, l), [state, height, smooth_lvl], [view1, state, info1])
         ry.click(lambda s, h, l: do_rotate("y", s, h, l), [state, height, smooth_lvl], [view1, state, info1])
