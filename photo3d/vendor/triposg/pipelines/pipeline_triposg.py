@@ -307,14 +307,30 @@ class TripoSGPipeline(DiffusionPipeline, TransformerDiffusionMixin):
                 effective_use_flash_decoder = False
         
         if not effective_use_flash_decoder:
-            geometric_func = lambda x: self.vae.decode(latents, sampled_points=x).sample
-            output = hierarchical_extract_geometry(
-                geometric_func,
-                self.device,
-                bounds=bounds,
-                dense_octree_depth=dense_octree_depth,
-                hierarchical_octree_depth=hierarchical_octree_depth,
-            )
+            # Photo3D : lots de points plus petits (mémoire limitée des Mac), et nouvel essai
+            # automatique avec des lots encore plus petits si la mémoire manque, sans refaire
+            # les 50 étapes de diffusion.
+            chunks = int(getattr(self, "decode_chunks", 50000))
+            for attempt in range(4):
+                try:
+                    geometric_func = lambda x, c=chunks: self.vae.decode(latents, sampled_points=x, num_chunks=c).sample
+                    output = hierarchical_extract_geometry(
+                        geometric_func,
+                        self.device,
+                        bounds=bounds,
+                        dense_octree_depth=dense_octree_depth,
+                        hierarchical_octree_depth=hierarchical_octree_depth,
+                    )
+                    break
+                except RuntimeError as e:
+                    if "out of memory" not in str(e).lower() or attempt == 3:
+                        raise
+                    if self.device.type == "mps":
+                        torch.mps.empty_cache()
+                    elif self.device.type == "cuda":
+                        torch.cuda.empty_cache()
+                    chunks = max(500, chunks // 4)
+                    logger.warning(f"Mémoire insuffisante au décodage, nouvel essai par lots de {chunks} points")
         else:
             self.vae.set_flash_decoder()
             output = flash_extract_geometry(
