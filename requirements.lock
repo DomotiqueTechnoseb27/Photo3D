@@ -1,3 +1,5 @@
+accelerate==1.16.0
+    # via -r requirements.txt
 aiofiles==25.1.0
     # via fal-client
 annotated-doc==0.0.7
@@ -87,6 +89,7 @@ httpx-sse==0.4.3
 huggingface-hub==0.36.2
     # via
     #   -r requirements.txt
+    #   accelerate
     #   diffusers
     #   gradio
     #   gradio-client
@@ -145,6 +148,7 @@ numba==0.68.1
 numpy==2.4.6
     # via
     #   -r requirements.txt
+    #   accelerate
     #   diffusers
     #   fast-simplification
     #   gradio
@@ -170,6 +174,7 @@ orjson==3.13.0
     # via gradio
 packaging==26.4
     # via
+    #   accelerate
     #   gradio
     #   gradio-client
     #   huggingface-hub
@@ -198,6 +203,8 @@ protobuf==7.37.1
     # via onnxruntime
 proxy-tools==0.1.0
     # via pywebview
+psutil==7.2.2
+    # via accelerate
 pydantic==2.14.4
     # via
     #   fastapi
@@ -255,6 +262,7 @@ pywebview==6.2.1
     # via -r requirements.txt
 pyyaml==6.0.5
     # via
+    #   accelerate
     #   gradio
     #   huggingface-hub
     #   omegaconf
@@ -285,6 +293,7 @@ safehttpx==0.1.9
     # via gradio
 safetensors==0.8.0
     # via
+    #   accelerate
     #   diffusers
     #   transformers
 scikit-image==0.26.0
@@ -318,7 +327,9 @@ tokenizers==0.22.2
 tomlkit==0.14.0
     # via gradio
 torch==2.11.0
-    # via -r requirements.txt
+    # via
+    #   -r requirements.txt
+    #   accelerate
 tqdm==4.70.2
     # via
     #   huggingface-hub
