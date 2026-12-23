@@ -13,7 +13,6 @@ import numpy as np
 
 VENDOR = Path(__file__).resolve().parent.parent / "vendor"
 _model = None
-_rembg_session = None
 _device = None
 
 
@@ -42,14 +41,13 @@ def _install_mcubes_shim():
 
 
 def _load(log=print):
-    global _model, _rembg_session, _device
+    global _model, _device
     if _model is not None:
         return
     _install_mcubes_shim()
     if str(VENDOR) not in sys.path:
         sys.path.insert(0, str(VENDOR))
     import torch
-    import rembg
     from tsr.system import TSR
 
     log("Chargement de TripoSR (premier lancement : téléchargement ~1,7 Go)…")
@@ -58,27 +56,19 @@ def _load(log=print):
     _device = "mps" if torch.backends.mps.is_available() else "cpu"
     model.to(_device)
     _model = model
-    _rembg_session = rembg.new_session()
     log(f"TripoSR prêt (calcul sur {'GPU Apple' if _device == 'mps' else 'CPU'}).")
 
 
-def generate(image_path: str, resolution: int = 256, foreground_ratio: float = 0.85, log=print):
+def generate(rgba, resolution: int = 320, foreground_ratio: float = 0.85, log=print):
+    """rgba : image PIL détourée (fond transparent)."""
     import torch
     import trimesh
-    from PIL import Image
+    from ..core.cutout import square_on_background
 
     _load(log)
-    from tsr.utils import remove_background, resize_foreground
-
     global _device
-    img = Image.open(image_path)
-    img = remove_background(img, _rembg_session)
-    img = resize_foreground(img, foreground_ratio)
-    arr = np.array(img).astype(np.float32) / 255.0
-    arr = arr[:, :, :3] * arr[:, :, 3:4] + (1 - arr[:, :, 3:4]) * 0.5
-    img = Image.fromarray((arr * 255.0).astype(np.uint8))
-    cleaned = Path(image_path).with_name("photo_detouree.png")
-    img.save(cleaned)
+    pad = (1.0 / foreground_ratio - 1.0) / 2.0
+    img = square_on_background(rgba, bg=(127, 127, 127), padding=pad)
 
     log("Reconstruction 3D…")
     try:
@@ -96,4 +86,4 @@ def generate(image_path: str, resolution: int = 256, foreground_ratio: float = 0
         meshes = _model.extract_mesh(codes, True, resolution=resolution)
     mesh = meshes[0]
     trimesh.repair.fix_normals(mesh)
-    return mesh, str(cleaned)
+    return mesh
