@@ -311,6 +311,13 @@ class TripoSGPipeline(DiffusionPipeline, TransformerDiffusionMixin):
             # automatique avec des lots encore plus petits si la mémoire manque, sans refaire
             # les 50 étapes de diffusion.
             chunks = int(getattr(self, "decode_chunks", 50000))
+            # Photo3D : décodage de la forme en 32 bits complet (en 16 bits sur le GPU Apple,
+            # les valeurs débordent et la forme devient incohérente)
+            if getattr(self, "decode_fp32", False):
+                self.vae.to(torch.float32)
+                latents = latents.to(torch.float32)
+                if torch.isnan(latents).any() or torch.isinf(latents).any():
+                    raise RuntimeError("calcul invalide pendant la génération (valeurs NaN/inf)")
             for attempt in range(4):
                 try:
                     geometric_func = lambda x, c=chunks: self.vae.decode(latents, sampled_points=x, num_chunks=c).sample
