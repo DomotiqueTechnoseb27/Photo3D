@@ -63,6 +63,7 @@ def run_logged(fn, *args):
 
     def log(msg):
         q.put(str(msg))
+        print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)  # copie dans le journal
 
     def worker():
         try:
