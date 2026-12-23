@@ -111,3 +111,32 @@ def vertex_colors(mesh: trimesh.Trimesh) -> np.ndarray | None:
     except Exception:
         pass
     return None
+
+
+def smooth(mesh: trimesh.Trimesh, level: int) -> trimesh.Trimesh:
+    """Lissage de Taubin (ne fait pas « fondre » le volume) : efface l'effet escalier.
+    level : 0 (aucun) à 10 (fort)."""
+    level = int(level)
+    if level <= 0:
+        return mesh
+    m = mesh.copy()
+    trimesh.smoothing.filter_taubin(m, lamb=0.5, nu=0.53, iterations=4 * level)
+    return m
+
+
+def simplify(mesh: trimesh.Trimesh, max_faces: int = 400_000, log=print) -> trimesh.Trimesh:
+    """Réduit les maillages trop lourds (sans perte visible à l'impression)."""
+    if len(mesh.faces) <= max_faces:
+        return mesh
+    import fast_simplification
+    from scipy.spatial import cKDTree
+    v, f = fast_simplification.simplify(
+        np.asarray(mesh.vertices, dtype=np.float32), np.asarray(mesh.faces, dtype=np.int64),
+        target_reduction=1.0 - max_faces / len(mesh.faces))
+    out = trimesh.Trimesh(v, f, process=True)
+    vc = vertex_colors(mesh)
+    if vc is not None:
+        _, idx = cKDTree(mesh.vertices).query(out.vertices)
+        out.visual.vertex_colors = np.c_[vc[idx], np.full(len(idx), 255)]
+    log(f"Maillage allégé : {len(mesh.faces):,} → {len(out.faces):,} triangles.".replace(",", " "))
+    return out
