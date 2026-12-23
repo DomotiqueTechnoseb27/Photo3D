@@ -49,35 +49,79 @@ def _keep_main_subject(alpha: np.ndarray) -> np.ndarray:
     return np.where(keep, alpha, 0).astype(np.uint8)
 
 
-def _apple_vision(src_png: str, out_png: str):
+def _apple_vision(src_png: str, out_png: str, log=print):
     """Détourage natif de macOS (Vision, « Copier le sujet »), macOS 14 ou plus récent.
-    Rapide (Neural Engine), très peu de mémoire, excellent sur les sujets peu contrastés."""
-    import Quartz
+    Rapide (Neural Engine), très peu de mémoire, excellent sur les sujets peu contrastés.
+    Renvoie le masque (uint8, 0-255) à la taille de l'image source."""
     import Vision
     from Foundation import NSURL
 
     handler = Vision.VNImageRequestHandler.alloc().initWithURL_options_(
         NSURL.fileURLWithPath_(src_png), {})
     req = Vision.VNGenerateForegroundInstanceMaskRequest.alloc().init()
-    ok, err = handler.performRequests_error_([req], None)
+    res = handler.performRequests_error_([req], None)
+    ok, err = res if isinstance(res, tuple) else (res, None)
     if not ok:
-        raise RuntimeError(f"Vision : {err}")
+        raise RuntimeError(f"Vision a refusé la requête : {err}")
     results = req.results()
     if not results:
         raise ValueError("aucun sujet détecté par macOS")
     obs = results[0]
-    buf, err = obs.generateMaskedImageOfInstances_fromRequestHandler_croppedToInstancesExtent_error_(
-        obs.allInstances(), handler, False, None)
+    instances = obs.allInstances()
+    src_size = Image.open(src_png).size
+
+    # Méthode A : masque à l'échelle de l'image, lu directement en mémoire
+    try:
+        res = obs.generateScaledMaskForImageForInstances_fromRequestHandler_error_(instances, handler, None)
+        buf, err = res if isinstance(res, tuple) else (res, None)
+        if buf is None:
+            raise RuntimeError(err)
+        mask = _pixelbuffer_to_array(buf)
+        if mask.shape[::-1] != src_size:
+            mask = np.array(Image.fromarray(mask).resize(src_size, Image.BILINEAR))
+        return mask
+    except Exception as e:
+        log(f"  macOS, méthode A indisponible ({e.__class__.__name__}: {e}), méthode B…")
+
+    # Méthode B : image détourée rendue par Core Image puis relue
+    import Quartz
+    res = obs.generateMaskedImageOfInstances_fromRequestHandler_croppedToInstancesExtent_error_(
+        instances, handler, False, None)
+    buf, err = res if isinstance(res, tuple) else (res, None)
     if buf is None:
         raise RuntimeError(f"Vision : {err}")
     ci = Quartz.CIImage.imageWithCVPixelBuffer_(buf)
     ctx = Quartz.CIContext.contextWithOptions_(None)
     cs = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
-    ok, err = ctx.writePNGRepresentationOfImage_toURL_format_colorSpace_options_error_(
+    res = ctx.writePNGRepresentationOfImage_toURL_format_colorSpace_options_error_(
         ci, NSURL.fileURLWithPath_(out_png), Quartz.kCIFormatRGBA8, cs, {}, None)
+    ok, err = res if isinstance(res, tuple) else (res, None)
     if not ok:
         raise RuntimeError(f"écriture PNG : {err}")
-    return Image.open(out_png).convert("RGBA")
+    a = np.array(Image.open(out_png).convert("RGBA"))[:, :, 3]
+    if a.shape[::-1] != src_size:
+        a = np.array(Image.fromarray(a).resize(src_size, Image.BILINEAR))
+    return a
+
+
+def _pixelbuffer_to_array(buf) -> np.ndarray:
+    """CVPixelBuffer (masque 1 canal, float32 ou 8 bits) -> tableau uint8."""
+    import Quartz
+    Quartz.CVPixelBufferLockBaseAddress(buf, 1)
+    try:
+        w = Quartz.CVPixelBufferGetWidth(buf)
+        h = Quartz.CVPixelBufferGetHeight(buf)
+        bpr = Quartz.CVPixelBufferGetBytesPerRow(buf)
+        fmt = Quartz.CVPixelBufferGetPixelFormatType(buf)
+        base = Quartz.CVPixelBufferGetBaseAddress(buf)
+        raw = bytes(base.as_buffer(bpr * h))
+    finally:
+        Quartz.CVPixelBufferUnlockBaseAddress(buf, 1)
+    if fmt == Quartz.kCVPixelFormatType_OneComponent32Float:
+        arr = np.frombuffer(raw, dtype=np.float32).reshape(h, bpr // 4)[:, :w]
+        return (np.clip(arr, 0, 1) * 255).astype(np.uint8)
+    arr = np.frombuffer(raw, dtype=np.uint8).reshape(h, bpr)[:, :w]
+    return arr.copy()
 
 
 def apple_available() -> bool:
@@ -92,7 +136,7 @@ def apple_available() -> bool:
     return major >= 14
 
 
-def fill_gaps(rgba: Image.Image, strength: float = 0.025) -> tuple[Image.Image, int]:
+def fill_gaps(rgba: Image.Image, strength: float = 0.01) -> tuple[Image.Image, int]:
     """Bouche les trous et les entailles étroites dans la silhouette (cou, menton, entre-doigts…),
     puis recolore ces zones à partir des pixels voisins du sujet. Renvoie (image, pixels ajoutés)."""
     from scipy import ndimage
@@ -136,7 +180,10 @@ def cutout(image_path: str, out_path: str, method: str = "auto", fill: bool = Tr
                 src = str(Path(out_path).with_name("photo_redressee.png"))
                 rgb.save(src)
                 log("Détourage du sujet (macOS)…")
-                rgba = _apple_vision(src, out_path)
+                mask = _apple_vision(src, out_path, log=log)
+                rgba = rgb.convert("RGBA")
+                rgba.putalpha(Image.fromarray(mask))
+                log("  détourage macOS réussi.")
             except Exception as e:
                 log(f"Détourage macOS indisponible ({e}), passage sur IS-Net…")
                 rgba = None
@@ -156,12 +203,28 @@ def cutout(image_path: str, out_path: str, method: str = "auto", fill: bool = Tr
     arr[:, :, 3] = _keep_main_subject(arr[:, :, 3])
     if (arr[:, :, 3] > 127).sum() < 500:
         raise ValueError("Aucun sujet détecté sur la photo : essaie un cadrage plus serré ou un fond plus simple.")
+    arr = _clean_edges(arr)
     out = Image.fromarray(arr, "RGBA")
     if fill:
         out, n = fill_gaps(out)
         if n:
             log(f"Trous bouchés dans la silhouette : {n:,} pixels.".replace(",", " "))
     out.save(out_path)
+    return out
+
+
+def _clean_edges(arr: np.ndarray, width: int = 2) -> np.ndarray:
+    """Supprime le liseré de couleur du fond autour du sujet : les pixels du bord prennent
+    la couleur du pixel intérieur le plus proche."""
+    from scipy import ndimage
+    mask = arr[:, :, 3] > 127
+    inner = ndimage.binary_erosion(mask, iterations=width)
+    if inner.sum() < 100:
+        return arr
+    edge = (arr[:, :, 3] > 0) & ~inner
+    _, (iy, ix) = ndimage.distance_transform_edt(~inner, return_indices=True)
+    out = arr.copy()
+    out[edge, :3] = arr[iy[edge], ix[edge], :3]
     return out
 
 
