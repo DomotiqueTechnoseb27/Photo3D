@@ -29,12 +29,15 @@ def _load(log=print):
     log("Chargement de TripoSG (premier lancement : téléchargement ~6 Go, une seule fois)…")
     local = snapshot_download(REPO)
     _device = "mps" if torch.backends.mps.is_available() else "cpu"
-    dtype = torch.float16 if _device == "mps" else torch.float32
+    # bfloat16 : même plage de valeurs que le 32 bits (pas de débordement), deux fois moins
+    # de mémoire ; le décodage de la forme se fait ensuite en 32 bits complet
+    dtype = torch.bfloat16 if _device == "mps" else torch.float32
     # tout le modèle dans la même précision : le GPU Apple refuse de mélanger 16 et 32 bits
     # dans une même multiplication (plantage net de l'application sinon)
     _pipe = TripoSGPipeline.from_pretrained(local).to(_device, dtype)
     # décodage par petits lots : ~6 000 points à la fois tiennent dans 16 Go de mémoire unifiée
     _pipe.decode_chunks = 6000 if _device == "mps" else 20000
+    _pipe.decode_fp32 = True
     log(f"TripoSG prêt (calcul sur {'GPU Apple' if _device == 'mps' else 'CPU'}).")
 
 
@@ -71,7 +74,21 @@ def generate(rgba, steps: int = 50, guidance: float = 7.0, detail: int = 9, seed
         raise RuntimeError("TripoSG n'a pas réussi à extraire une surface : essaie une autre photo.")
     m = out.meshes[0]
     log(f"Forme extraite : {len(m.faces):,} triangles.".replace(",", " "))
-    return trimesh.Trimesh(m.vertices, m.faces, process=True)
+    mesh = trimesh.Trimesh(m.vertices, m.faces, process=True)
+    _sanity_check(mesh)
+    return mesh
+
+
+def _sanity_check(mesh):
+    """Refuse une forme manifestement aberrante (plaque, boîte) au lieu de l'afficher."""
+    import numpy as np
+    ext = np.asarray(mesh.extents, dtype=float)
+    lo, hi = mesh.bounds
+    touches = int((np.abs(lo) > 0.98).sum() + (np.abs(hi) > 0.98).sum())  # bords de la grille
+    if ext.min() <= 0 or ext.max() / ext.min() > 12 or touches >= 4:
+        raise RuntimeError(
+            "TripoSG a produit une forme incohérente (calcul faussé sur le GPU). "
+            "Réessaie, ou utilise TripoSR en attendant.")
 
 
 def unload():
