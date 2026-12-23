@@ -53,21 +53,44 @@ def _apple_vision(src_png: str, out_png: str, log=print):
     """Détourage natif de macOS (Vision, « Copier le sujet »), macOS 14 ou plus récent.
     Rapide (Neural Engine), très peu de mémoire, excellent sur les sujets peu contrastés.
     Renvoie le masque (uint8, 0-255) à la taille de l'image source."""
+    import Quartz
     import Vision
-    from Foundation import NSURL
+    from Foundation import NSURL, NSDictionary
 
-    handler = Vision.VNImageRequestHandler.alloc().initWithURL_options_(
-        NSURL.fileURLWithPath_(src_png), {})
-    req = Vision.VNGenerateForegroundInstanceMaskRequest.alloc().init()
-    res = handler.performRequests_error_([req], None)
-    ok, err = res if isinstance(res, tuple) else (res, None)
-    if not ok:
-        raise RuntimeError(f"Vision a refusé la requête : {err}")
-    results = req.results()
-    if not results:
-        raise ValueError("aucun sujet détecté par macOS")
-    obs = results[0]
-    instances = obs.allInstances()
+    stage = "préparation"
+    try:
+        url = NSURL.fileURLWithPath_(src_png)
+        req = Vision.VNGenerateForegroundInstanceMaskRequest.alloc().init()
+        results = None
+        # deux façons d'ouvrir l'image : par son fichier, puis en image Core Graphics
+        for how in ("fichier", "CGImage"):
+            stage = f"ouverture ({how})"
+            if how == "fichier":
+                handler = Vision.VNImageRequestHandler.alloc().initWithURL_options_(url, NSDictionary.dictionary())
+            else:
+                srcimg = Quartz.CGImageSourceCreateWithURL(url, None)
+                cg = Quartz.CGImageSourceCreateImageAtIndex(srcimg, 0, None)
+                handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(cg, NSDictionary.dictionary())
+            stage = f"analyse ({how})"
+            try:
+                res = handler.performRequests_error_([req], None)
+                ok, err = res if isinstance(res, tuple) else (res, None)
+                if not ok:
+                    raise RuntimeError(f"Vision a refusé la requête : {err}")
+                results = req.results()
+                break
+            except Exception as e:
+                log(f"  macOS, {stage} : {e.__class__.__name__}: {e}")
+                if how == "CGImage":
+                    raise
+        stage = "résultats"
+        if not results:
+            raise ValueError("aucun sujet détecté par macOS")
+        obs = results[0]
+        stage = "instances"
+        instances = obs.allInstances()
+    except Exception as e:
+        raise RuntimeError(f"{e.__class__.__name__}: {e} (étape : {stage})") from e
     src_size = Image.open(src_png).size
 
     # Méthode A : masque à l'échelle de l'image, lu directement en mémoire
