@@ -18,10 +18,11 @@ import gradio as gr
 import numpy as np
 
 from . import paths
-from .core import meshprep, segment, split, export
-from .engines import triposr_engine, trellis_engine, fal_engine
+from .core import meshprep, segment, split, export, cutout
+from .engines import triposr_engine, triposg_engine, trellis_engine, fal_engine
 
-ENGINE_TRIPO = "TripoSR — local, gratuit (tous les Mac)"
+ENGINE_TRIPO = "TripoSR — local, rapide, avec couleurs"
+ENGINE_TRIPOSG = "TripoSG — local, forme très détaillée, sans couleurs (recommandé pour imprimer)"
 ENGINE_TRELLIS = "TRELLIS.2 — local, gratuit, haute qualité (24 Go conseillés)"
 ENGINE_HI3D = "Hi3D — cloud, payant à l'usage (clé fal.ai)"
 
@@ -38,7 +39,7 @@ def mac_memory_gb() -> float | None:
 
 def engine_choices():
     cfg = paths.load_config()
-    ch = [ENGINE_TRIPO]
+    ch = [ENGINE_TRIPOSG, ENGINE_TRIPO]
     if trellis_engine.available():
         ch.append(ENGINE_TRELLIS)
     if fal_engine.available(cfg.get("fal_key")):
@@ -99,52 +100,98 @@ def hex_ok(c: str) -> str:
 
 # ----------------------------------------------------------------------------- étape 1
 
-def _prepare_model(log, raw_mesh, state, height, src_name, yup: bool):
+def _derive(state, height, smooth_level, log=print):
+    """Modèle final = modèle brut (orienté) + lissage + mise à l'échelle."""
+    m = meshprep.smooth(state["raw"], smooth_level)
+    m = meshprep.to_print_scale(m, height)
+    state.update(mesh=m, labels=None, n=0, names=[], colors=[], parts=None)
+    pdir = state["dir"]
+    m.export(pdir / "modele.ply")
+    glb = pdir / f"apercu_modele_{int(time.time() * 1000)}.glb"   # nom unique : force le rafraîchissement
+    for old in pdir.glob("apercu_modele_*.glb"):
+        old.unlink(missing_ok=True)
+    export.mesh_preview_glb(str(glb), m)
+    return str(glb)
+
+
+def _prepare_model(log, raw_mesh, state, height, smooth_level, src_name, yup: bool):
     m = raw_mesh
     if yup:  # GLB / modèles cloud : Y vers le haut -> Z vers le haut pour l'impression
         m = meshprep.rotate(m, "x", 90)
     m = meshprep.clean(m)
-    m = meshprep.to_print_scale(m, height)
-    pdir = state.get("dir") or new_project_dir(src_name)
-    state.update(dir=pdir, mesh=m, labels=None, n=0, names=[], colors=[], parts=None)
-    m.export(pdir / "modele.ply")
-    glb = pdir / "apercu_modele.glb"
-    export.mesh_preview_glb(str(glb), m)
-    ntri = f"{len(m.faces):,}".replace(",", " ")
-    log(f"Modèle prêt : {ntri} triangles, {m.extents[0]:.0f} × {m.extents[1]:.0f} × "
-        f"{m.extents[2]:.0f} mm. Dossier : {pdir}")
-    return str(glb)
+    m = meshprep.simplify(m, log=log)
+    if not state.get("dir"):
+        state["dir"] = new_project_dir(src_name)
+    state["raw"] = m
+    glb = _derive(state, height, smooth_level, log)
+    mm = state["mesh"]
+    ntri = f"{len(mm.faces):,}".replace(",", " ")
+    log(f"Modèle prêt : {ntri} triangles, {mm.extents[0]:.0f} × {mm.extents[1]:.0f} × "
+        f"{mm.extents[2]:.0f} mm, lissage {int(smooth_level)}. Dossier : {state['dir']}")
+    return glb
 
 
-def do_generate(image, engine, resolution, height, state):
+def do_cutout(image, state):
+    """Détourage dès que la photo est déposée : on voit le résultat avant de lancer la 3D."""
+    state = dict(state or {})
+    if not image:
+        state.pop("cutout", None)
+        yield "", None, state
+        return
+
+    def work(log):
+        pdir = new_project_dir(Path(image).stem)
+        photo = pdir / ("photo" + Path(image).suffix.lower())
+        shutil.copy(image, photo)
+        out = pdir / "photo_detouree.png"
+        cutout.cutout(str(photo), str(out), log=log)
+        state.update(dir=pdir, cutout=str(out), cutout_src=image)
+        log("Détourage prêt. Vérifie-le : s'il manque un morceau ou s'il reste du fond, "
+            "dépose ta propre image PNG à fond transparent à la place de la photo.")
+        return str(out)
+
+    for txt, res, err in run_logged(work):
+        yield txt, res, state
+
+
+def do_generate(image, engine, resolution, smooth_level, height, state):
     state = dict(state or {})
     if not image:
         yield "Ajoute d'abord une photo.", None, state
         return
 
     def work(log):
-        pdir = new_project_dir(Path(image).stem)
-        state["dir"] = pdir
-        photo = pdir / ("photo" + Path(image).suffix.lower())
-        shutil.copy(image, photo)
+        from PIL import Image
+        if state.get("cutout_src") != image or not state.get("cutout"):
+            pdir = new_project_dir(Path(image).stem)
+            photo = pdir / ("photo" + Path(image).suffix.lower())
+            shutil.copy(image, photo)
+            out = pdir / "photo_detouree.png"
+            cutout.cutout(str(photo), str(out), log=log)
+            state.update(dir=pdir, cutout=str(out), cutout_src=image)
+        pdir = state["dir"]
+        rgba = Image.open(state["cutout"]).convert("RGBA")
         t0 = time.time()
-        if engine == ENGINE_TRELLIS:
-            mesh = trellis_engine.generate(str(photo), pdir, log=log)
+        if engine == ENGINE_TRIPOSG:
+            mesh = triposg_engine.generate(rgba, log=log)
+            yup = True
+        elif engine == ENGINE_TRELLIS:
+            mesh = trellis_engine.generate(state["cutout"], pdir, log=log)
             yup = True
         elif engine == ENGINE_HI3D:
-            mesh = fal_engine.generate(str(photo), paths.load_config().get("fal_key", ""), log=log)
+            mesh = fal_engine.generate(state["cutout"], paths.load_config().get("fal_key", ""), log=log)
             yup = True
         else:
-            mesh, _ = triposr_engine.generate(str(photo), resolution=int(resolution), log=log)
+            mesh = triposr_engine.generate(rgba, resolution=int(resolution), log=log)
             yup = False
         log(f"Génération terminée en {time.time() - t0:.0f} s.")
-        return _prepare_model(log, mesh, state, height, Path(image).stem, yup)
+        return _prepare_model(log, mesh, state, height, smooth_level, Path(image).stem, yup)
 
     for txt, res, err in run_logged(work):
         yield txt, res, state
 
 
-def do_import(file, height, state):
+def do_import(file, height, smooth_level, state):
     state = dict(state or {})
     if not file:
         yield "Choisis un fichier 3D.", None, state
@@ -154,34 +201,28 @@ def do_import(file, height, state):
         state["dir"] = None
         mesh = meshprep.load_mesh(file)
         yup = Path(file).suffix.lower() in (".glb", ".gltf")
-        return _prepare_model(log, mesh, state, height, Path(file).stem, yup)
+        return _prepare_model(log, mesh, state, height, smooth_level, Path(file).stem, yup)
 
     for txt, res, err in run_logged(work):
         yield txt, res, state
 
 
-def do_rotate(axis, state, height):
+def do_rotate(axis, state, height, smooth_level):
     state = dict(state or {})
-    if state.get("mesh") is None:
+    if state.get("raw") is None:
         return None, state, "Pas encore de modèle."
-    m = meshprep.rotate(state["mesh"], axis, 90)
-    m = meshprep.to_print_scale(m, height)
-    state.update(mesh=m, labels=None, parts=None)
-    glb = state["dir"] / "apercu_modele.glb"
-    export.mesh_preview_glb(str(glb), m)
-    return str(glb), state, f"Rotation de 90° autour de {axis.upper()} appliquée."
+    state["raw"] = meshprep.rotate(state["raw"], axis, 90)
+    glb = _derive(state, height, smooth_level)
+    return glb, state, f"Rotation de 90° autour de {axis.upper()} appliquée."
 
 
-def do_rescale(height, state):
+def do_reshape(height, smooth_level, state):
     state = dict(state or {})
-    if state.get("mesh") is None:
+    if state.get("raw") is None:
         return None, state, ""
-    m = meshprep.to_print_scale(state["mesh"], height)
-    state.update(mesh=m, labels=None, parts=None)
-    glb = state["dir"] / "apercu_modele.glb"
-    export.mesh_preview_glb(str(glb), m)
-    e = m.extents
-    return str(glb), state, f"Taille : {e[0]:.0f} × {e[1]:.0f} × {e[2]:.0f} mm"
+    glb = _derive(state, height, smooth_level)
+    e = state["mesh"].extents
+    return glb, state, f"Taille : {e[0]:.0f} × {e[1]:.0f} × {e[2]:.0f} mm · lissage {int(smooth_level)}"
 
 
 # ----------------------------------------------------------------------------- étape 2
@@ -382,6 +423,10 @@ CSS = """
 .gradio-container {max-width: 1280px !important}
 #titre h1 {margin-bottom: 0}
 .journal textarea {font-family: ui-monospace, Menlo, monospace; font-size: 12px}
+.damier img {background-color: #fff;
+  background-image: linear-gradient(45deg,#ddd 25%,transparent 25%),linear-gradient(-45deg,#ddd 25%,transparent 25%),
+  linear-gradient(45deg,transparent 75%,#ddd 75%),linear-gradient(-45deg,transparent 75%,#ddd 75%);
+  background-size: 16px 16px; background-position: 0 0,0 8px,8px -8px,-8px 0}
 """
 
 
@@ -402,10 +447,16 @@ def build_ui():
         with gr.Tab("1 · Modèle 3D"):
             with gr.Row():
                 with gr.Column(scale=1):
-                    photo = gr.Image(type="filepath", label="Photo (sujet entier, bien éclairé, fond simple)",
-                                     height=280)
-                    engine = gr.Radio(engine_choices(), value=ENGINE_TRIPO, label="Moteur")
-                    reso = gr.Slider(160, 384, value=256, step=32, label="Finesse du maillage (TripoSR)")
+                    with gr.Row():
+                        photo = gr.Image(type="filepath", label="Photo",
+                                         height=260, image_mode=None, format="png")
+                        detoured = gr.Image(type="filepath", label="Détourée",
+                                            height=260, interactive=False, image_mode=None, format="png",
+                                            elem_classes="damier")
+                    gr.Markdown("Sujet entier, bien éclairé. Vérifie le détourage ; si besoin, dépose "
+                                "directement un PNG à fond transparent.")
+                    engine = gr.Radio(engine_choices(), value=ENGINE_TRIPOSG, label="Moteur")
+                    reso = gr.Slider(192, 448, value=320, step=32, label="Finesse du maillage (TripoSR)")
                     btn_gen = gr.Button("Générer le modèle 3D", variant="primary")
                     gr.Markdown("**… ou importer un modèle existant**")
                     f_in = gr.File(label="STL, OBJ, GLB, PLY ou 3MF",
@@ -413,7 +464,10 @@ def build_ui():
                     btn_imp = gr.Button("Importer ce modèle")
                 with gr.Column(scale=2):
                     view1 = gr.Model3D(label="Modèle", height=460, clear_color=[0.95, 0.95, 0.97, 1])
-                    height = gr.Slider(20, 300, value=120, step=5, label="Hauteur à l'impression (mm)")
+                    with gr.Row():
+                        height = gr.Slider(20, 300, value=120, step=5, label="Hauteur à l'impression (mm)")
+                        smooth_lvl = gr.Slider(0, 10, value=3, step=1,
+                                               label="Lissage (efface l'effet « escalier »)")
                     with gr.Row():
                         rx = gr.Button("↻ 90° autour de X")
                         ry = gr.Button("↻ 90° autour de Y")
@@ -472,12 +526,15 @@ def build_ui():
             msg_set = gr.Markdown()
 
         # événements
-        btn_gen.click(do_generate, [photo, engine, reso, height, state], [log1, view1, state])
-        btn_imp.click(do_import, [f_in, height, state], [log1, view1, state])
-        rx.click(lambda s, h: do_rotate("x", s, h), [state, height], [view1, state, info1])
-        ry.click(lambda s, h: do_rotate("y", s, h), [state, height], [view1, state, info1])
-        rz.click(lambda s, h: do_rotate("z", s, h), [state, height], [view1, state, info1])
-        height.release(do_rescale, [height, state], [view1, state, info1])
+        photo.upload(do_cutout, [photo, state], [log1, detoured, state])
+        photo.clear(do_cutout, [photo, state], [log1, detoured, state])
+        btn_gen.click(do_generate, [photo, engine, reso, smooth_lvl, height, state], [log1, view1, state])
+        btn_imp.click(do_import, [f_in, height, smooth_lvl, state], [log1, view1, state])
+        rx.click(lambda s, h, l: do_rotate("x", s, h, l), [state, height, smooth_lvl], [view1, state, info1])
+        ry.click(lambda s, h, l: do_rotate("y", s, h, l), [state, height, smooth_lvl], [view1, state, info1])
+        rz.click(lambda s, h, l: do_rotate("z", s, h, l), [state, height, smooth_lvl], [view1, state, info1])
+        height.release(do_reshape, [height, smooth_lvl, state], [view1, state, info1])
+        smooth_lvl.release(do_reshape, [height, smooth_lvl, state], [view1, state, info1])
         btn_seg.click(do_segment, [n_parts, mode, state], [log2, view2, table, state])
         btn_merge.click(do_merge, [merge_txt, state], [log2, view2, table, state])
         btn_tab.click(do_apply_table, [table, state], [view2, state])
