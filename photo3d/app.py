@@ -22,7 +22,7 @@ from .core import meshprep, segment, split, export, cutout
 from .engines import triposr_engine, triposg_engine, trellis_engine, fal_engine
 
 ENGINE_TRIPO = "TripoSR — local, rapide, avec couleurs"
-ENGINE_TRIPOSG = "TripoSG — local, forme très détaillée, sans couleurs (recommandé pour imprimer)"
+ENGINE_TRIPOSG = "TripoSG — expérimental sur Mac (résultats encore incohérents)"
 ENGINE_TRELLIS = "TRELLIS.2 — local, gratuit, haute qualité (24 Go conseillés)"
 ENGINE_HI3D = "Hi3D — cloud, payant à l'usage (clé fal.ai)"
 
@@ -39,7 +39,7 @@ def mac_memory_gb() -> float | None:
 
 def engine_choices():
     cfg = paths.load_config()
-    ch = [ENGINE_TRIPOSG, ENGINE_TRIPO]
+    ch = [ENGINE_TRIPO, ENGINE_TRIPOSG]
     if trellis_engine.available():
         ch.append(ENGINE_TRELLIS)
     if fal_engine.available(cfg.get("fal_key")):
@@ -473,7 +473,7 @@ def build_ui():
                     btn_recut = gr.Button("Refaire le détourage", size="sm")
                     gr.Markdown("Sujet entier, bien éclairé. Vérifie le détourage ; si besoin, dépose "
                                 "directement un PNG à fond transparent.")
-                    engine = gr.Radio(engine_choices(), value=ENGINE_TRIPOSG, label="Moteur")
+                    engine = gr.Radio(engine_choices(), value=ENGINE_TRIPO, label="Moteur")
                     reso = gr.Slider(192, 448, value=320, step=32, label="Finesse du maillage (TripoSR)")
                     btn_gen = gr.Button("Générer le modèle 3D", variant="primary")
                     gr.Markdown("**… ou importer un modèle existant**")
