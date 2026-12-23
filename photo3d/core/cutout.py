@@ -2,8 +2,9 @@
 
 - Si la photo a déjà un fond transparent exploitable (PNG détouré par l'utilisateur),
   on la garde telle quelle.
-- Sinon, détourage automatique avec IS-Net (DIS, Apache 2.0) via rembg : contours plus nets
-  que l'ancien modèle u2net, pour ~1,2 Go de mémoire (BiRefNet en demande plus de 7).
+- Sinon, détourage natif de macOS (Vision, le même que « Copier le sujet » dans Photos) ;
+  en secours, IS-Net (DIS, Apache 2.0) via rembg.
+- Option « boucher les trous » : comble les vides étroits dans la silhouette (cou, menton…).
 - Nettoyage : on ne garde que le sujet principal (les petites taches isolées sont supprimées).
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ def _get_session(log=print):
     global _session
     if _session is None:
         import rembg
-        log("Chargement du détourage IS-Net (premier lancement : téléchargement ~170 Mo)…")
+        log("Chargement du détourage IS-Net…")
         _session = rembg.new_session(MODEL)
     return _session
 
@@ -48,26 +49,118 @@ def _keep_main_subject(alpha: np.ndarray) -> np.ndarray:
     return np.where(keep, alpha, 0).astype(np.uint8)
 
 
-def cutout(image_path: str, out_path: str, log=print) -> Image.Image:
-    """Renvoie l'image RGBA détourée et l'enregistre en PNG transparent."""
+def _apple_vision(src_png: str, out_png: str):
+    """Détourage natif de macOS (Vision, « Copier le sujet »), macOS 14 ou plus récent.
+    Rapide (Neural Engine), très peu de mémoire, excellent sur les sujets peu contrastés."""
+    import Quartz
+    import Vision
+    from Foundation import NSURL
+
+    handler = Vision.VNImageRequestHandler.alloc().initWithURL_options_(
+        NSURL.fileURLWithPath_(src_png), {})
+    req = Vision.VNGenerateForegroundInstanceMaskRequest.alloc().init()
+    ok, err = handler.performRequests_error_([req], None)
+    if not ok:
+        raise RuntimeError(f"Vision : {err}")
+    results = req.results()
+    if not results:
+        raise ValueError("aucun sujet détecté par macOS")
+    obs = results[0]
+    buf, err = obs.generateMaskedImageOfInstances_fromRequestHandler_croppedToInstancesExtent_error_(
+        obs.allInstances(), handler, False, None)
+    if buf is None:
+        raise RuntimeError(f"Vision : {err}")
+    ci = Quartz.CIImage.imageWithCVPixelBuffer_(buf)
+    ctx = Quartz.CIContext.contextWithOptions_(None)
+    cs = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
+    ok, err = ctx.writePNGRepresentationOfImage_toURL_format_colorSpace_options_error_(
+        ci, NSURL.fileURLWithPath_(out_png), Quartz.kCIFormatRGBA8, cs, {}, None)
+    if not ok:
+        raise RuntimeError(f"écriture PNG : {err}")
+    return Image.open(out_png).convert("RGBA")
+
+
+def apple_available() -> bool:
+    import platform
+    if platform.system() != "Darwin":
+        return False
+    try:
+        major = int(platform.mac_ver()[0].split(".")[0])
+        import Vision  # noqa: F401
+    except Exception:
+        return False
+    return major >= 14
+
+
+def fill_gaps(rgba: Image.Image, strength: float = 0.025) -> tuple[Image.Image, int]:
+    """Bouche les trous et les entailles étroites dans la silhouette (cou, menton, entre-doigts…),
+    puis recolore ces zones à partir des pixels voisins du sujet. Renvoie (image, pixels ajoutés)."""
+    from scipy import ndimage
+    arr = np.array(rgba)
+    mask = arr[:, :, 3] > 127
+    if mask.sum() == 0:
+        return rgba, 0
+    ys, _ = np.where(mask)
+    r = max(2, int(strength * (ys.max() - ys.min())))
+    pad = r + 2
+    st = ndimage.generate_binary_structure(2, 1)
+    closed = ndimage.binary_closing(np.pad(mask, pad), structure=st, iterations=r)[pad:-pad, pad:-pad]
+    closed = ndimage.binary_fill_holes(closed)
+    added = closed & ~mask
+    n = int(added.sum())
+    if n:
+        # couleur du pixel du sujet le plus proche, puis léger flou pour fondre la jonction
+        _, (iy, ix) = ndimage.distance_transform_edt(~mask, return_indices=True)
+        filled = arr[iy, ix, :3].astype(np.float32)
+        soft = np.stack([ndimage.uniform_filter(filled[:, :, c], 5) for c in range(3)], -1)
+        arr[:, :, :3] = np.where(added[:, :, None], soft, arr[:, :, :3]).astype(np.uint8)
+        arr[:, :, 3] = np.where(added, 255, arr[:, :, 3])
+    return Image.fromarray(arr, "RGBA"), n
+
+
+def cutout(image_path: str, out_path: str, method: str = "auto", fill: bool = True,
+           log=print) -> Image.Image:
+    """Renvoie l'image RGBA détourée et l'enregistre en PNG transparent.
+    method : "auto" (Apple si disponible, sinon IS-Net), "apple" ou "isnet"."""
     img = ImageOps.exif_transpose(Image.open(image_path))
     if has_useful_alpha(img):
         log("La photo a déjà un fond transparent : détourage automatique ignoré.")
         rgba = img.convert("RGBA")
     else:
-        import rembg
         rgb = img.convert("RGB")
-        # BiRefNet travaille en 1024 px ; inutile de lui donner une photo de 48 Mpx
         if max(rgb.size) > 2048:
             rgb.thumbnail((2048, 2048), Image.LANCZOS)
-        log("Détourage du sujet…")
-        rgba = rembg.remove(rgb, session=_get_session(log), post_process_mask=True)
-        release()
+        rgba = None
+        if method in ("auto", "apple") and apple_available():
+            try:
+                src = str(Path(out_path).with_name("photo_redressee.png"))
+                rgb.save(src)
+                log("Détourage du sujet (macOS)…")
+                rgba = _apple_vision(src, out_path)
+            except Exception as e:
+                log(f"Détourage macOS indisponible ({e}), passage sur IS-Net…")
+                rgba = None
+        elif method == "apple":
+            log("Détourage macOS indisponible (macOS 14 Sonoma ou plus récent requis), passage sur IS-Net…")
+        if rgba is None:
+            import rembg
+            log("Détourage du sujet (IS-Net)…")
+            rgba = rembg.remove(rgb, session=_get_session(log), post_process_mask=False)
+            release()
     arr = np.array(rgba)
+    # silhouette franche : une zone semi-transparente donnerait un « fantôme » en 3D
+    from scipy import ndimage
+    a = arr[:, :, 3]
+    hard = (a >= 64).astype(np.float32)
+    arr[:, :, 3] = (ndimage.uniform_filter(hard, 3) * 255).astype(np.uint8)
     arr[:, :, 3] = _keep_main_subject(arr[:, :, 3])
     if (arr[:, :, 3] > 127).sum() < 500:
         raise ValueError("Aucun sujet détecté sur la photo : essaie un cadrage plus serré ou un fond plus simple.")
     out = Image.fromarray(arr, "RGBA")
+    if fill:
+        out, n = fill_gaps(out)
+        if n:
+            log(f"Trous bouchés dans la silhouette : {n:,} pixels.".replace(",", " "))
     out.save(out_path)
     return out
 
