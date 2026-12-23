@@ -28,7 +28,7 @@ echo "→ Environnement Python 3.11…"
 [ -x .venv/bin/python ] || uv venv --python 3.11 .venv
 
 echo "→ Dépendances (quelques minutes, environ 2 Go)…"
-uv pip install --python .venv/bin/python -r requirements.txt
+uv pip install --python .venv/bin/python -r requirements.lock
 
 echo "→ Téléchargement des modèles d'IA (une seule fois)…"
 .venv/bin/python -m photo3d.prefetch

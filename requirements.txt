@@ -1,7 +1,7 @@
 # Photo3D — dépendances (installées automatiquement par install.command)
 torch>=2.3
-transformers>=4.40,<5
-huggingface_hub>=0.23
+transformers>=4.40,<4.58   # TripoSR : noms de poids de la v4
+huggingface_hub>=0.23,<1.0
 einops
 omegaconf
 imageio
@@ -14,6 +14,6 @@ scikit-image
 networkx
 trimesh>=4.4
 manifold3d>=3.0
-gradio>=6.30,<7
+gradio==6.17.3            # dernière version compatible huggingface_hub < 1
 pywebview>=5.0
 fal-client
