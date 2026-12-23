@@ -180,6 +180,11 @@ def do_generate(image, engine, resolution, smooth_level, height, cut_label, fill
         pdir = state["dir"]
         rgba = Image.open(state["cutout"]).convert("RGBA")
         t0 = time.time()
+        # un seul modèle d'IA en mémoire à la fois (16 Go se partagent vite)
+        if engine != ENGINE_TRIPO:
+            triposr_engine.unload()
+        if engine != ENGINE_TRIPOSG:
+            triposg_engine.unload()
         if engine == ENGINE_TRIPOSG:
             mesh = triposg_engine.generate(rgba, log=log)
             yup = True
