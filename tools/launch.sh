@@ -13,6 +13,9 @@ if [ -d .git ]; then
   if [ "$OLD_REQ" != "$NEW_REQ" ] && command -v uv >/dev/null 2>&1; then
     echo "Nouvelles dépendances, installation…"
     uv pip install --python .venv/bin/python -r requirements.lock -q
+    echo "Téléchargement des nouveaux modèles d'IA (une seule fois)…"
+    osascript -e 'display notification "Mise à jour : téléchargement des nouveaux modèles d’IA, patiente quelques minutes…" with title "Photo3D"' 2>/dev/null
+    .venv/bin/python -m photo3d.prefetch
   fi
 fi
 exec "$APP_DIR/.venv/bin/python" -m photo3d
