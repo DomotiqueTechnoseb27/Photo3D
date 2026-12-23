@@ -30,7 +30,9 @@ def _load(log=print):
     local = snapshot_download(REPO)
     _device = "mps" if torch.backends.mps.is_available() else "cpu"
     dtype = torch.float16 if _device == "mps" else torch.float32
-    _pipe = TripoSGPipeline.from_pretrained(local, torch_dtype=dtype).to(_device)
+    # tout le modèle dans la même précision : le GPU Apple refuse de mélanger 16 et 32 bits
+    # dans une même multiplication (plantage net de l'application sinon)
+    _pipe = TripoSGPipeline.from_pretrained(local).to(_device, dtype)
     # décodage par petits lots : ~6 000 points à la fois tiennent dans 16 Go de mémoire unifiée
     _pipe.decode_chunks = 6000 if _device == "mps" else 20000
     log(f"TripoSG prêt (calcul sur {'GPU Apple' if _device == 'mps' else 'CPU'}).")
