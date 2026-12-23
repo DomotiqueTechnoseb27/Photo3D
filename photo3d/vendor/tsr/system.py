@@ -66,7 +66,10 @@ class TSR(BaseModule):
         cfg = OmegaConf.load(config_path)
         OmegaConf.resolve(cfg)
         model = cls(cfg)
-        ckpt = torch.load(weight_path, map_location="cpu")
+        try:  # PyTorch >= 2.6 : chargement sécurisé par défaut
+            ckpt = torch.load(weight_path, map_location="cpu", weights_only=True)
+        except Exception:
+            ckpt = torch.load(weight_path, map_location="cpu", weights_only=False)
         model.load_state_dict(ckpt)
         return model
 
